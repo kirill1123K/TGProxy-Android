@@ -13,12 +13,48 @@ jobs:
         with: { python-version: "3.11" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.11.1" }
-      - run: |
+      - name: Build
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
           for z in *.zip; do [ -f "$z" ] && unzip -qo "$z"; done
-          dir=$(dirname "$(find . -name settings.gradle | head -n1)")
-          test -f "$dir/app/build.gradle" || { echo "Файлы проекта не найдены. Загрузите TgWsProxy-Android.zip в корень репозитория"; exit 1; }
-          cd "$dir"
+          src=$(find . -name Tun2Socks.java | head -n1)
+          test -n "$src" || { echo "Нет исходников версии 2.2 (Tun2Socks.java)"; exit 1; }
+          cd "${src%/app/src/main/*}"
+          # Builds ByeDPI (as an executable) and hev-socks5-tunnel (JNI) into app/src/main/jniLibs
+          set -euo pipefail
+          NDK="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          OUT="$PWD/app/src/main/jniLibs"
+          TMP="$(mktemp -d)"
+
+          git clone --depth 1 https://github.com/hufrea/byedpi "$TMP/byedpi"
+          git clone --depth 1 --branch 2.15.0 --recursive https://github.com/heiher/hev-socks5-tunnel "$TMP/hev/jni"
+          # the Java declarations in Tun2Socks.java must match the native ones
+          grep -q '(Ljava/lang/String;I)V' "$TMP/hev/jni/src/hev-jni.c"
+
+          for pair in arm64-v8a:aarch64-linux-android26 armeabi-v7a:armv7a-linux-androideabi26 x86_64:x86_64-linux-android26; do
+            abi="${pair%%:*}"; triple="${pair##*:}"
+            mkdir -p "$OUT/$abi"
+            (cd "$TMP/byedpi" && "$BIN/$triple-clang" -O2 -std=c99 -D_DEFAULT_SOURCE -fPIE -pie \
+               -Wl,-z,max-page-size=16384 $(ls *.c | grep -v win_) -o "$OUT/$abi/libciadpi.so")
+          done
+
+          "$NDK/ndk-build" -C "$TMP/hev" NDK_PROJECT_PATH="$TMP/hev" APP_BUILD_SCRIPT="$TMP/hev/jni/Android.mk" \
+            NDK_APPLICATION_MK="$TMP/hev/jni/Application.mk" NDK_LIBS_OUT="$OUT" \
+            APP_ABI="arm64-v8a armeabi-v7a x86_64" APP_PLATFORM=android-26 APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true \
+            APP_CFLAGS="-O3 -DPKGNAME=io/github/tgwsproxy/android -DCLSNAME=Tun2Socks"
+
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/app.jks"
+            export KEYSTORE_FILE="$RUNNER_TEMP/app.jks"
+          fi
           gradle :app:assembleDebug --no-daemon --stacktrace
+          # fail the build if the engines did not get into the APK
+          unzip -l app/build/outputs/apk/debug/*.apk > "$RUNNER_TEMP/apk.txt"
+          grep 'lib/arm64-v8a/libciadpi.so' "$RUNNER_TEMP/apk.txt"
+          grep 'lib/arm64-v8a/libhev-socks5-tunnel.so' "$RUNNER_TEMP/apk.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: TgWsProxy-apk
