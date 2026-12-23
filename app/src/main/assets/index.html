@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>TG WS Proxy</title>
+<style>
+:root{--bg:#0a0f1c;--card:#131a2b;--line:#222b42;--text:#eef2ff;--mute:#8591ad;--on:#35e0a1;--blue:#4c8dff;--warn:#ffb454;--bad:#ff6b7a}
+@media(prefers-color-scheme:light){:root{--bg:#f2f4fa;--card:#fff;--line:#e3e7f2;--text:#111830;--mute:#66718c;--on:#0bb478;--blue:#2f6fe8;--warn:#b86e00;--bad:#d63a4c}}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font:15px/1.4 system-ui,Roboto,sans-serif;background:var(--bg);color:var(--text);padding:18px 16px 92px;min-height:100vh}
+header{display:flex;justify-content:space-between;align-items:center}
+h1{font-size:19px;letter-spacing:-.02em}
+.chip{font-size:12px;padding:5px 11px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}
+.on .chip{color:var(--on);border-color:var(--on)}
+.hero{display:flex;flex-direction:column;align-items:center;padding:14px 0 18px}
+.orb{position:relative;width:220px;height:220px;display:grid;place-items:center}
+.orb i{position:absolute;border-radius:50%;border:1.5px solid var(--line);inset:0;transition:border-color .4s}
+.orb i:nth-child(2){inset:18px}.orb i:nth-child(3){inset:36px}
+.on .orb i{border-color:color-mix(in srgb,var(--on) 45%,transparent);animation:p 2.8s ease-in-out infinite}
+.on .orb i:nth-child(2){animation-delay:.35s}.on .orb i:nth-child(1){animation-delay:.7s}
+@keyframes p{50%{transform:scale(1.045);opacity:.35}}
+.power{position:relative;width:120px;height:120px;border-radius:50%;border:0;background:var(--card);color:var(--mute);box-shadow:0 10px 34px #0005;transition:.35s}
+.power svg{width:44px;height:44px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.on .power{background:linear-gradient(145deg,var(--on),var(--blue));color:#fff;box-shadow:0 0 52px color-mix(in srgb,var(--on) 45%,transparent)}
+.power:active{transform:scale(.95)}.busy .power{opacity:.6}
+.status{font-size:22px;font-weight:650;margin-top:10px}
+.sub{color:var(--mute);font-size:13px;margin-top:2px;text-align:center}
+.btn{display:block;width:100%;border:0;border-radius:15px;padding:15px;font:600 15px system-ui;background:var(--blue);color:#fff;margin-bottom:9px}
+.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+.btn:disabled{opacity:.4}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:15px;margin-top:11px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.label{color:var(--mute);font-size:12px}
+.big{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
+canvas{width:100%;height:70px;display:block;margin-top:10px}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:11px}
+.tiles .card{margin:0;padding:12px}
+.err{border-color:var(--bad);color:var(--bad)}
+.link{border:0;background:none;color:var(--blue);font:600 14px system-ui;padding:6px 0;white-space:nowrap}
+section{display:none}section.cur{display:block}
+label.f{display:block;margin-bottom:13px}label.f.row{display:flex}
+input[type=text],input[type=number],textarea{width:100%;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:11px;color:var(--text);font:14px system-ui}
+.sw{appearance:none;width:46px;height:27px;border-radius:99px;background:var(--line);position:relative;flex:none;transition:.2s}
+.sw::after{content:"";position:absolute;width:21px;height:21px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.2s}
+.sw:checked{background:var(--on)}.sw:checked::after{left:22px}
+h2{font-size:13px;color:var(--mute);margin:20px 2px 0;font-weight:600}
+pre{font:11px/1.55 monospace;white-space:pre-wrap;word-break:break-all;min-height:200px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:8px 8px 12px}
+nav button{flex:1;border:0;background:none;color:var(--mute);font:600 13px system-ui;padding:10px;border-radius:12px}
+nav button.cur{color:var(--text);background:var(--bg)}
+.toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:9px 16px;border-radius:99px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;white-space:nowrap}
+.toast.show{opacity:1}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body>
+<header><h1>TG WS Proxy</h1><span class="chip" id="chip">Выключен</span></header>
+
+<section id="home" class="cur">
+  <div class="hero">
+    <div class="orb"><i></i><i></i><i></i>
+      <button class="power" id="power" aria-label="Включить или выключить прокси"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.6 6.8a8 8 0 1 0 10.8 0"/></svg></button></div>
+    <div class="status" id="status">Прокси выключен</div>
+    <div class="sub" id="sub">Нажмите, чтобы запустить</div>
+  </div>
+  <div class="card err" id="error" hidden></div>
+  <button class="btn" id="open">Подключить Telegram</button>
+  <button class="btn ghost" id="copy">Скопировать ссылку</button>
+  <div class="card">
+    <div class="row"><div><div class="label">↓ Приём</div><div class="big" id="vdown">0 Б/с</div></div>
+      <div style="text-align:right"><div class="label">↑ Отдача</div><div class="big" id="vup">0 Б/с</div></div></div>
+    <canvas id="chart"></canvas>
+    <div class="label" id="totals">Всего за сеанс: 0 Б</div>
+  </div>
+  <div class="tiles">
+    <div class="card"><div class="big" id="ws">0</div><div class="label">WebSocket</div></div>
+    <div class="card"><div class="big" id="cf">0</div><div class="label">Cloudflare</div></div>
+    <div class="card"><div class="big" id="tcp">0</div><div class="label">TCP</div></div>
+  </div>
+  <div class="card row"><div><div class="label">Ядро прокси</div><div class="big" id="core">—</div><div class="label" id="umsg"></div></div>
+    <button class="link" id="update">Проверить</button></div>
+</section>
+
+<section id="settings">
+  <h2>Подключение</h2><div class="card">
+    <label class="f">Порт<input type="number" id="port" min="1024" max="65535"></label>
+    <label class="f">Secret (32 hex-символа)<input type="text" id="secret" maxlength="32" autocapitalize="off" spellcheck="false"></label>
+    <button class="link" id="gen">Создать новый secret</button></div>
+  <h2>Маршруты</h2><div class="card">
+    <label class="f row"><span>Запасной путь через Cloudflare</span><input type="checkbox" class="sw" id="cfproxy"></label>
+    <label class="f">Свой домен Cloudflare<input type="text" id="cf_domain" placeholder="необязательно"></label>
+    <label class="f">Cloudflare Worker<input type="text" id="worker_domain" placeholder="необязательно"></label>
+    <label class="f">DC:IP через пробел<textarea id="dc_ip" rows="2"></textarea></label>
+    <label class="f">Размер пула соединений<input type="number" id="pool_size" min="0" max="16"></label></div>
+  <h2>Обновления и фон</h2><div class="card">
+    <label class="f row"><span>Обновлять ядро с GitHub<br><span class="label">Релизы Flowseal/tg-ws-proxy, их код запускается на телефоне</span></span><input type="checkbox" class="sw" id="auto_update"></label>
+    <div class="row"><span>Работа без ограничений батареи<br><span class="label" id="batt"></span></span><button class="link" id="battery">Настроить</button></div></div>
+  <div style="margin-top:14px"><button class="btn" id="save">Сохранить</button></div>
+</section>
+
+<section id="log"><div class="card"><pre id="logs">Журнал пуст</pre></div>
+  <div style="margin-top:11px"><button class="btn ghost" id="copylog">Скопировать журнал</button></div></section>
+
+<nav><button class="cur" data-t="home">Главная</button><button data-t="settings">Настройки</button><button data-t="log">Журнал</button></nav>
+<div class="toast" id="toast"></div>
+<script>
+const $=id=>document.getElementById(id), A=window.Android;
+const KEYS=['port','secret','cfproxy','cf_domain','worker_domain','dc_ip','pool_size','auto_update'];
+let last=null, hist=Array.from({length:60},()=>[0,0]), tab='home', filled=false, timer;
+function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>e.classList.remove('show'),1900)}
+function size(n){const u=['Б','КБ','МБ','ГБ','ТБ'];let i=0;while(n>=1024&&i<4){n/=1024;i++}return (i&&n<100?n.toFixed(1):Math.round(n))+' '+u[i]}
+function dur(s){const h=s/3600|0,m=(s%3600)/60|0;return h?h+' ч '+m+' мин':m?m+' мин':s+' с'}
+function fill(s){for(const k of KEYS){const e=$(k);e.type==='checkbox'?e.checked=!!s[k]:e.value=s[k]}filled=true}
+function draw(){const c=$('chart'),r=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(!w)return;c.width=w*r;c.height=h*r;
+  const g=c.getContext('2d');g.scale(r,r);const max=Math.max(1024,...hist.flat()),css=getComputedStyle(document.body);
+  [[0,'--on'],[1,'--blue']].forEach(([i,v])=>{g.beginPath();hist.forEach((p,x)=>{const X=x*w/59,Y=h-2-p[i]/max*(h-6);x?g.lineTo(X,Y):g.moveTo(X,Y)});
+    g.strokeStyle=css.getPropertyValue(v);g.lineWidth=2;g.lineJoin='round';g.stroke()})}
+function tick(){
+  if(document.hidden)return;
+  const s=JSON.parse(A.getState()), now=Date.now();
+  const down=last&&s.running?Math.max(0,(s.down-last.down)*1000/(now-last.t)):0, up=last&&s.running?Math.max(0,(s.up-last.up)*1000/(now-last.t)):0;
+  last={down:s.down,up:s.up,t:now};hist.push([down,up]);hist.shift();
+  document.body.classList.toggle('on',s.running);document.body.classList.toggle('busy',s.busy);
+  $('chip').textContent=s.busy?'Запуск…':s.running?'Работает':'Выключен';
+  $('status').textContent=s.busy?'Запускаю…':s.running?'Прокси работает':'Прокси выключен';
+  $('sub').textContent=s.running?'127.0.0.1:'+s.settings.port+' · '+dur(s.uptime)+' · соединений: '+s.active:'Нажмите, чтобы запустить';
+  $('error').hidden=!s.error;$('error').textContent=s.error;
+  $('open').disabled=!s.running;
+  $('vdown').textContent=size(down)+'/с';$('vup').textContent=size(up)+'/с';
+  $('totals').textContent='Всего за сеанс: '+size(s.down+s.up);
+  for(const k of ['ws','cf','tcp'])$(k).textContent=s[k];
+  $('core').textContent='v'+(s.core||'—');
+  $('umsg').textContent=s.pending?'Скачана v'+s.pending+', нужен перезапуск':s.update.message;
+  $('update').textContent=s.pending?'Применить':'Проверить';$('update').dataset.apply=s.pending?'1':'';
+  $('batt').textContent=s.batteryOk?'Разрешено':'Система может остановить прокси';
+  if(!filled)fill(s.settings);
+  if(tab==='log'){const t=A.getLogs()||'Журнал пуст';if($('logs').textContent!==t)$('logs').textContent=t}
+  draw();
+}
+$('power').onclick=()=>{A.toggle();tick()};
+$('open').onclick=()=>A.openTelegram();
+$('copy').onclick=()=>{A.copyLink();toast('Ссылка скопирована')};
+$('copylog').onclick=()=>{A.copyLogs();toast('Журнал скопирован')};
+$('update').onclick=e=>{e.target.dataset.apply?A.restart():A.checkUpdate()};
+$('gen').onclick=()=>$('secret').value=A.newSecret();
+$('battery').onclick=()=>A.batterySettings();
+$('save').onclick=()=>{const o={};for(const k of KEYS){const e=$(k);o[k]=e.type==='checkbox'?e.checked:e.type==='number'?Number(e.value):e.value.trim()}
+  const err=A.saveSettings(JSON.stringify(o));toast(err||'Сохранено');if(!err)filled=false};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;filled=false;
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('cur',x===b));
+  document.querySelectorAll('section').forEach(x=>x.classList.toggle('cur',x.id===tab));scrollTo(0,0);tick()});
+tick();setInterval(tick,1000);
+</script></body></html>
