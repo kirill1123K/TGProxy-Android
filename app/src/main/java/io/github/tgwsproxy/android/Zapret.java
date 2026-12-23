@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
+import android.provider.Settings;
 import android.telephony.TelephonyManager;
 
 import org.json.JSONArray;
@@ -30,6 +31,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -44,8 +49,9 @@ final class Zapret {
     private static final String OWN = "https://raw.githubusercontent.com/" + REPO + "/main/app/src/main/assets/zapret/";
     private static final String FLOWSEAL = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/lists/";
     private static final String[] TEST_HOSTS = {
-            "www.youtube.com", "i.ytimg.com", "discord.com", "gateway.discord.gg",
-            "www.instagram.com", "static.cdninstagram.com", "web.whatsapp.com", "x.com", "signal.org"};
+            "www.youtube.com", "redirector.googlevideo.com", "discord.com", "gateway.discord.gg", "www.instagram.com"};
+    // YouTube and Discord matter most when one strategy has to serve everything
+    private static final int[] WEIGHT = {4, 3, 3, 2, 1};
 
     static volatile String message = "";
     static volatile String newVersionUrl = "";
@@ -114,7 +120,7 @@ final class Zapret {
         Process p = new ProcessBuilder(cmd).redirectErrorStream(true)
                 .redirectOutput(new File(c.getCacheDir(), "ciadpi-" + port + ".log")).start();
         try {
-            Thread.sleep(300);
+            Thread.sleep(50);
         } catch (InterruptedException e) {
             p.destroy();
             throw new IOException("interrupted");
@@ -131,7 +137,7 @@ final class Zapret {
     private static int probe(String host, int port) {
         try (Socket s = new Socket()) {
             s.connect(new InetSocketAddress("127.0.0.1", port), 2000);
-            s.setSoTimeout(5000);
+            s.setSoTimeout(3000);
             OutputStream out = s.getOutputStream();
             InputStream in = s.getInputStream();
             out.write(new byte[]{5, 1, 0});
@@ -159,10 +165,15 @@ final class Zapret {
                 byte[] b = new byte[8192];
                 int total = 0;
                 long end = System.currentTimeMillis() + 4000;
-                for (int n; total < 256 * 1024 && System.currentTimeMillis() < end && (n = body.read(b)) > 0; ) {
-                    total += n;
+                try {
+                    for (int n; total < 96 * 1024 && System.currentTimeMillis() < end && (n = body.read(b)) > 0; ) {
+                        total += n;
+                    }
+                } catch (IOException e) {
+                    lastError = host + ": обрыв после " + total + " байт";
                 }
-                return total > 0 ? total : -1;
+                // throttled YouTube stalls after the first ~16 KB
+                return total > (host.equals("www.youtube.com") ? 64 * 1024 : 0) ? total : -1;
             }
         } catch (IOException e) {
             lastError = host + ": " + e.getClass().getSimpleName() + " " + e.getMessage();
@@ -180,85 +191,84 @@ final class Zapret {
         return b;
     }
 
-    /** {sites opened, speed in bytes per second}. */
-    static long[] measure(int port) {
-        ExecutorService pool = Executors.newFixedThreadPool(TEST_HOSTS.length);
-        List<Callable<long[]>> jobs = new ArrayList<>();
-        for (String host : TEST_HOSTS) {
-            jobs.add(() -> {
-                long start = System.currentTimeMillis();
-                int bytes = probe(host, port);
-                long ms = Math.max(1, System.currentTimeMillis() - start);
-                return bytes < 0 ? new long[]{0, 0} : new long[]{1, bytes * 1000L / ms};
-            });
-        }
-        long[] sum = {0, 0};
-        try {
-            for (Future<long[]> f : pool.invokeAll(jobs)) {
-                sum[0] += f.get()[0];
-                sum[1] += f.get()[1];
-            }
-        } catch (Exception e) {
-            message = "Проверка прервана";
-        } finally {
-            pool.shutdownNow();
-        }
-        return sum;
+    static boolean works(int port) {
+        return probe("www.youtube.com", port) > 0 || probe("discord.com", port) > 0;
     }
 
-    /**
-     * Tries every strategy: most sites opened wins, speed breaks ties. If ByeDPI runs but no test
-     * site opens, returns the first strategy (not remembered) so the tunnel still comes up.
-     */
+    /** All strategies are tested at the same time, the whole choice takes about 5 seconds. */
     static synchronized String autoSelect(Context c) {
         testing = true;
-        String best = null, fallback = null, failure = "";
-        long bestSites = 0, bestSpeed = 0;
-        boolean control = false;
+        message = "Подбираю режим, около 5 секунд…";
+        List<Process> running = new ArrayList<>();
+        ExecutorService pool = Executors.newCachedThreadPool();
         try {
             List<String> all = strategies(c);
+            List<String> started = new ArrayList<>();
+            List<Callable<int[]>> jobs = new ArrayList<>();
+            String failure = "";
             for (int i = 0; i < all.size(); i++) {
-                message = "Подбор режима " + (i + 1) + "/" + all.size();
-                Process p = null;
+                int port = 10900 + i;
                 try {
-                    p = launch(c, all.get(i), 10900);
-                    if (fallback == null) {
-                        fallback = all.get(i);
-                        control = probe("ya.ru", 10900) > 0; // not blocked: checks the engine itself
-                    }
-                    long[] r = measure(10900);
-                    if (r[0] > bestSites || (r[0] == bestSites && r[1] > bestSpeed)) {
-                        best = all.get(i);
-                        bestSites = r[0];
-                        bestSpeed = r[1];
-                    }
+                    running.add(launch(c, all.get(i), port));
                 } catch (IOException e) {
                     failure = e.getMessage();
-                } finally {
-                    if (p != null) {
-                        p.destroy();
-                        try {
-                            p.waitFor();
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                        }
-                    }
+                    continue;
                 }
+                for (int h = 0; h < TEST_HOSTS.length; h++) {
+                    int strategy = started.size(), host = h;
+                    jobs.add(() -> new int[]{strategy, host, probe(TEST_HOSTS[host], port) > 0 ? 1 : 0});
+                }
+                started.add(all.get(i));
             }
-            if (fallback == null) {
+            if (started.isEmpty()) {
                 message = "Движок не запустился. " + failure;
                 return null;
             }
-            if (bestSites == 0) {
-                message = "Тестовые сайты не открылись, включён режим по умолчанию.\nКонтроль ya.ru: "
-                        + (control ? "открывается" : "не открывается") + "\n" + lastError;
-                return fallback;
+            int[] score = new int[started.size()], sites = new int[started.size()];
+            long[] time = new long[started.size()];
+            long begin = System.currentTimeMillis();
+            CompletionService<int[]> done = new ExecutorCompletionService<>(pool);
+            for (Callable<int[]> job : jobs) done.submit(job);
+            for (int i = 0; i < jobs.size(); i++) {
+                Future<int[]> f = done.poll(begin + 4500 - System.currentTimeMillis(), TimeUnit.MILLISECONDS);
+                if (f == null) break;
+                int[] r = f.get();
+                if (r[2] == 0) continue;
+                score[r[0]] += WEIGHT[r[1]];
+                sites[r[0]]++;
+                time[r[0]] += System.currentTimeMillis() - begin;
             }
-            prefs(c).edit().putString("s:" + networkKey(c), best).apply();
-            message = "Открылось " + bestSites + " из " + TEST_HOSTS.length + ", режим " + best;
-            return best;
+            int best = 0;
+            for (int i = 1; i < score.length; i++) {
+                boolean faster = score[i] == score[best] && time[i] < time[best];
+                if (score[i] > score[best] || faster) best = i;
+            }
+            if (score[best] == 0) {
+                message = "Тестовые сайты не открылись, включён режим по умолчанию.\n" + lastError;
+                return started.get(0);
+            }
+            prefs(c).edit().putString("s:" + networkKey(c), started.get(best)).apply();
+            message = "Открылось " + sites[best] + " из " + TEST_HOSTS.length + ", режим " + started.get(best)
+                    + (sites[best] < TEST_HOSTS.length ? "\n" + lastError : "");
+            return started.get(best);
+        } catch (InterruptedException | ExecutionException e) {
+            message = "Проверка прервана";
+            return null;
         } finally {
+            pool.shutdownNow();
+            for (Process p : running) p.destroy();
             testing = false;
+        }
+    }
+
+    /** Needs WRITE_SECURE_SETTINGS, which Android grants only through adb. */
+    static boolean setPrivateDns(Context c) {
+        try {
+            Settings.Global.putString(c.getContentResolver(), "private_dns_specifier", "dns.google");
+            Settings.Global.putString(c.getContentResolver(), "private_dns_mode", "hostname");
+            return true;
+        } catch (SecurityException e) {
+            return false;
         }
     }
 

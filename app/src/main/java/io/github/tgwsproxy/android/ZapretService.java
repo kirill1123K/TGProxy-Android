@@ -1,9 +1,13 @@
 package io.github.tgwsproxy.android;
 
+import android.app.AppOpsManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStatsManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -37,7 +41,7 @@ public class ZapretService extends VpnService {
             "com.snapchat.android", "im.vector.app", "io.element.android.x", "network.loki.messenger",
             "ch.threema.app", "com.twitter.android",
             "com.android.chrome", "org.mozilla.firefox", "com.sec.android.app.sbrowser", "com.opera.browser",
-            "com.microsoft.emmx", "com.brave.browser", "com.yandex.browser"};
+            "com.microsoft.emmx", "com.brave.browser", "app.rvx.android.youtube"};
 
     private static final int PORT = 10800;
 
@@ -46,6 +50,41 @@ public class ZapretService extends VpnService {
     private Process dpi;
     private ConnectivityManager.NetworkCallback callback;
     private String network = "";
+    static volatile boolean paused;
+    private long lastPoll;
+
+    static boolean usageAllowed(Context c) {
+        return c.getSystemService(AppOpsManager.class).checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(), c.getPackageName()) == AppOpsManager.MODE_ALLOWED;
+    }
+
+    private static boolean russian(String app) {
+        return app.startsWith("ru.") || app.startsWith("com.yandex.") || app.equals("com.idamob.tinkoff.android")
+                || app.equals("com.wildberries.ru") || app.equals("com.vkontakte.android")
+                || app.equals("com.avito.android");
+    }
+
+    /** Switches the VPN off while a Russian app is on screen, so the app does not see it. */
+    private void followForeground() {
+        if (!usageAllowed(this)) return;
+        long now = System.currentTimeMillis();
+        UsageEvents events = getSystemService(UsageStatsManager.class)
+                .queryEvents(lastPoll == 0 ? now - 10000 : lastPoll, now);
+        lastPoll = now;
+        UsageEvents.Event event = new UsageEvents.Event();
+        String app = null;
+        while (events.getNextEvent(event)) {
+            if (event.getEventType() == UsageEvents.Event.ACTIVITY_RESUMED) app = event.getPackageName();
+        }
+        if (app == null || app.equals(getPackageName())) return;
+        if (russian(app) && !paused) {
+            paused = true;
+            shutdown();
+        } else if (!russian(app) && paused) {
+            paused = false;
+            connect(false);
+        }
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -61,6 +100,8 @@ public class ZapretService extends VpnService {
         showNotification();
         Zapret.prefs(this).edit().putBoolean("on", true).apply();
         boolean retest = AUTO.equals(action);
+        paused = false;
+        Zapret.setPrivateDns(this);
         work.execute(() -> connect(retest));
         if (callback == null) watch();
         return START_STICKY;
@@ -68,6 +109,7 @@ public class ZapretService extends VpnService {
 
     private void connect(boolean retest) {
         shutdown();
+        if (paused) return;
         network = Zapret.networkKey(this);
         String strategy = Zapret.prefs(this).getString("s:" + network, null);
         if (retest || strategy == null) strategy = Zapret.autoSelect(this);
@@ -129,10 +171,17 @@ public class ZapretService extends VpnService {
             }
         };
         cm.registerDefaultNetworkCallback(callback);
+        work.scheduleWithFixedDelay(() -> {
+            try {
+                followForeground();
+            } catch (RuntimeException e) {
+                Zapret.message = "Пауза не сработала: " + e.getMessage();
+            }
+        }, 1, 1, TimeUnit.SECONDS);
         // Health check: if nothing opens or ByeDPI died, choose again
         work.scheduleWithFixedDelay(() -> {
-            if (Zapret.networkKey(this).equals("none")) return;
-            if (!running || !dpi.isAlive() || Zapret.measure(PORT)[0] == 0) connect(true);
+            if (paused || Zapret.networkKey(this).equals("none")) return;
+            if (!running || !dpi.isAlive() || !Zapret.works(PORT)) connect(true);
         }, 15, 15, TimeUnit.MINUTES);
     }
 

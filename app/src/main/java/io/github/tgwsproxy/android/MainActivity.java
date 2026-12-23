@@ -96,6 +96,8 @@ public class MainActivity extends Activity {
                         .put("running", ZapretService.running)
                         .put("on", Zapret.prefs(MainActivity.this).getBoolean("on", false))
                         .put("testing", Zapret.testing)
+                        .put("paused", ZapretService.paused)
+                        .put("usage", ZapretService.usageAllowed(MainActivity.this))
                         .put("message", Zapret.message)
                         .put("update", !Zapret.newVersionUrl.isEmpty())
                         .toString();
@@ -124,6 +126,22 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (ZapretService.running) startZapret(ZapretService.AUTO);
                 else new Thread(() -> Zapret.autoSelect(getApplicationContext())).start();
+            });
+        }
+
+        @JavascriptInterface
+        public void usageSettings() {
+            runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
+        }
+
+        @JavascriptInterface
+        public void privateDns() {
+            runOnUiThread(() -> {
+                boolean done = Zapret.setPrivateDns(MainActivity.this);
+                if (!done) copy("dns.google");
+                Toast.makeText(MainActivity.this, done ? "DNS включён"
+                        : "Скопировано dns.google: вставьте в «Частный DNS»", Toast.LENGTH_LONG).show();
+                if (!done) startActivity(new Intent(Settings.ACTION_WIRELESS_SETTINGS));
             });
         }
 

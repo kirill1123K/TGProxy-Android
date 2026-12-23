@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+
     <queries>
         <package android:name="com.google.android.youtube" />
         <package android:name="app.revanced.android.youtube" />
@@ -32,11 +35,10 @@
         <package android:name="com.opera.browser" />
         <package android:name="com.microsoft.emmx" />
         <package android:name="com.brave.browser" />
-        <package android:name="com.yandex.browser" />
+        <package android:name="app.rvx.android.youtube" />
     </queries>
 
     <application
-        android:extractNativeLibs="true"
         android:name=".App"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

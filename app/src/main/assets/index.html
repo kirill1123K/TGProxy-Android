@@ -84,6 +84,8 @@ nav button.cur{color:var(--text);background:var(--bg)}
     <button class="btn" id="zpower">Включить</button>
     <button class="btn ghost" id="zauto">Подобрать режим заново</button>
     <button class="btn ghost" id="zupd">Обновить списки</button>
+    <button class="btn ghost" id="zdns">Включить частный DNS</button>
+    <button class="btn ghost" id="zusage">Разрешить паузу для российских приложений</button>
     <button class="btn" id="zrel" hidden>Скачать новую версию</button></div>
   <div class="card label">Через обход идут только YouTube, Instagram, Discord, мессенджеры и браузеры. Банки и Telegram идут напрямую. Если сайты не открываются, в настройках телефона включите «Частный DNS»: dns.google. Звонки и часть сервисов, заблокированных по IP, могут не работать.</div>
 </section>
@@ -159,14 +161,16 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.
 function ztick(){
   if(document.hidden||tab!=='zapret')return;
   const z=JSON.parse(A.zapretState());
-  $('zst').textContent=z.testing?'Подбираю режим…':z.running?'Zapret работает':'Zapret выключен';
+  $('zst').textContent=z.testing?'Подбираю режим…':z.paused?'Пауза: российское приложение':z.running?'Zapret работает':'Zapret выключен';
   $('zmsg').textContent=z.message;
   $('zpower').textContent=z.on?'Выключить':'Включить';
-  $('zauto').disabled=z.testing;$('zrel').hidden=!z.update;
+  $('zauto').disabled=z.testing;$('zusage').hidden=z.usage;$('zrel').hidden=!z.update;
 }
 $('zpower').onclick=()=>A.zapretToggle();
 $('zauto').onclick=()=>A.zapretAuto();
 $('zupd').onclick=()=>A.zapretUpdate();
+$('zdns').onclick=()=>A.privateDns();
+$('zusage').onclick=()=>A.usageSettings();
 $('zrel').onclick=()=>A.openRelease();
 setInterval(ztick,700);
 tick();setInterval(tick,1000);
