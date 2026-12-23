@@ -24,3 +24,14 @@
 
 Обновления — это чужой код, который выполняется без проверки подписи. Отключаются
 в настройках. Такое приложение не подойдёт для Google Play.
+
+## Вкладка Zapret (2.0)
+Локальный VpnService + [ByeDPI](https://github.com/hufrea/byedpi) + [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel),
+списки доменов из [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
+Нативная часть собирается скриптом `native.sh`.
+
+- Обновление приложения: выпускайте релизы с тегами `v2.1`, `v2.2`…
+- Чтобы обновления ставились поверх: создайте ключ
+  `keytool -genkeypair -keystore app.jks -alias app -keyalg RSA -validity 9999`
+  и добавьте в Secrets репозитория `KEYSTORE_B64` (`base64 -w0 app.jks`) и `KEYSTORE_PASSWORD`.
+  Сам файл ключа в репозиторий не загружайте.
