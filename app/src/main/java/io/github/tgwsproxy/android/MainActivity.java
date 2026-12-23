@@ -8,6 +8,7 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
@@ -46,7 +47,10 @@ public class MainActivity extends Activity {
                 != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
-        if (Prefs.settings(this).optBoolean("auto_update")) checkInBackground();
+        if (Prefs.settings(this).optBoolean("auto_update")) {
+            checkInBackground();
+            new Thread(() -> Zapret.update(getApplicationContext())).start();
+        }
     }
 
     @Override
@@ -57,6 +61,15 @@ public class MainActivity extends Activity {
         if (Prefs.get(this).getBoolean("on", false) && !ProxyService.busy) {
             ProxyService.send(this, ProxyService.START);
         }
+    }
+
+    private void startZapret(String action) {
+        startForegroundService(new Intent(this, ZapretService.class).setAction(action));
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request == 2 && result == RESULT_OK) startZapret(ZapretService.START);
     }
 
     @Override
@@ -76,6 +89,57 @@ public class MainActivity extends Activity {
 
     /** Methods called from index.html. They run on a WebView worker thread. */
     private class Bridge {
+        @JavascriptInterface
+        public String zapretState() {
+            try {
+                return new JSONObject()
+                        .put("running", ZapretService.running)
+                        .put("on", Zapret.prefs(MainActivity.this).getBoolean("on", false))
+                        .put("testing", Zapret.testing)
+                        .put("message", Zapret.message)
+                        .put("update", !Zapret.newVersionUrl.isEmpty())
+                        .toString();
+            } catch (JSONException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        @JavascriptInterface
+        public void zapretToggle() {
+            runOnUiThread(() -> {
+                if (Zapret.prefs(MainActivity.this).getBoolean("on", false)) {
+                    startService(new Intent(MainActivity.this, ZapretService.class)
+                            .setAction(ZapretService.STOP));
+                    return;
+                }
+                Intent ask = VpnService.prepare(MainActivity.this);
+                if (ask != null) startActivityForResult(ask, 2);
+                else startZapret(ZapretService.START);
+            });
+        }
+
+        @JavascriptInterface
+        public void zapretAuto() {
+            if (Zapret.testing) return;
+            runOnUiThread(() -> {
+                if (ZapretService.running) startZapret(ZapretService.AUTO);
+                else new Thread(() -> Zapret.autoSelect(getApplicationContext())).start();
+            });
+        }
+
+        @JavascriptInterface
+        public void zapretUpdate() {
+            new Thread(() -> Zapret.update(getApplicationContext())).start();
+        }
+
+        @JavascriptInterface
+        public void openRelease() {
+            String url = Zapret.newVersionUrl;
+            if (url.startsWith("https://github.com/")) {
+                runOnUiThread(() -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
+            }
+        }
+
         @JavascriptInterface
         public String getState() {
             try {

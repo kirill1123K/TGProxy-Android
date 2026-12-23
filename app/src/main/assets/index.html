@@ -78,6 +78,16 @@ nav button.cur{color:var(--text);background:var(--bg)}
     <button class="link" id="update">Проверить</button></div>
 </section>
 
+<section id="zapret">
+  <div class="card"><div class="big" id="zst">Zapret выключен</div><div class="label" id="zmsg" style="white-space:pre-wrap"></div></div>
+  <div style="margin-top:11px">
+    <button class="btn" id="zpower">Включить</button>
+    <button class="btn ghost" id="zauto">Подобрать режим заново</button>
+    <button class="btn ghost" id="zupd">Обновить списки</button>
+    <button class="btn" id="zrel" hidden>Скачать новую версию</button></div>
+  <div class="card label">Через обход идут только YouTube, Instagram, Discord, мессенджеры и браузеры. Банки и Telegram идут напрямую. Если сайты не открываются, в настройках телефона включите «Частный DNS»: dns.google. Звонки и часть сервисов, заблокированных по IP, могут не работать.</div>
+</section>
+
 <section id="settings">
   <h2>Подключение</h2><div class="card">
     <label class="f">Порт<input type="number" id="port" min="1024" max="65535"></label>
@@ -98,7 +108,7 @@ nav button.cur{color:var(--text);background:var(--bg)}
 <section id="log"><div class="card"><pre id="logs">Журнал пуст</pre></div>
   <div style="margin-top:11px"><button class="btn ghost" id="copylog">Скопировать журнал</button></div></section>
 
-<nav><button class="cur" data-t="home">Главная</button><button data-t="settings">Настройки</button><button data-t="log">Журнал</button></nav>
+<nav><button class="cur" data-t="home">Главная</button><button data-t="zapret">Zapret</button><button data-t="settings">Настройки</button><button data-t="log">Журнал</button></nav>
 <div class="toast" id="toast"></div>
 <script>
 const $=id=>document.getElementById(id), A=window.Android;
@@ -146,5 +156,18 @@ $('save').onclick=()=>{const o={};for(const k of KEYS){const e=$(k);o[k]=e.type=
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;filled=false;
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('cur',x===b));
   document.querySelectorAll('section').forEach(x=>x.classList.toggle('cur',x.id===tab));scrollTo(0,0);tick()});
+function ztick(){
+  if(document.hidden||tab!=='zapret')return;
+  const z=JSON.parse(A.zapretState());
+  $('zst').textContent=z.testing?'Подбираю режим…':z.running?'Zapret работает':'Zapret выключен';
+  $('zmsg').textContent=z.message;
+  $('zpower').textContent=z.on?'Выключить':'Включить';
+  $('zauto').disabled=z.testing;$('zrel').hidden=!z.update;
+}
+$('zpower').onclick=()=>A.zapretToggle();
+$('zauto').onclick=()=>A.zapretAuto();
+$('zupd').onclick=()=>A.zapretUpdate();
+$('zrel').onclick=()=>A.openRelease();
+setInterval(ztick,700);
 tick();setInterval(tick,1000);
 </script></body></html>

@@ -26,6 +26,7 @@ public class UpdateJob extends JobService {
         new Thread(() -> {
             try {
                 App.core().callAttr("check_update", true);
+                Zapret.update(getApplicationContext());
             } finally {
                 jobFinished(params, false);
             }
