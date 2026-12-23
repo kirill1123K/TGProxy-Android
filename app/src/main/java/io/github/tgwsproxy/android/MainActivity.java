@@ -130,6 +130,15 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void diagnose() {
+            if (Zapret.testing) return;
+            new Thread(() -> {
+                String report = Zapret.diagnose(getApplicationContext());
+                runOnUiThread(() -> copy(report));
+            }).start();
+        }
+
+        @JavascriptInterface
         public void usageSettings() {
             runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
         }

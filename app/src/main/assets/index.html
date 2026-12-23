@@ -86,6 +86,7 @@ nav button.cur{color:var(--text);background:var(--bg)}
     <button class="btn ghost" id="zupd">Обновить списки</button>
     <button class="btn ghost" id="zdns">Включить частный DNS</button>
     <button class="btn ghost" id="zusage">Разрешить паузу для российских приложений</button>
+    <button class="btn ghost" id="zdiag">Диагностика</button>
     <button class="btn" id="zrel" hidden>Скачать новую версию</button></div>
   <div class="card label">Через обход идут только YouTube, Instagram, Discord, мессенджеры и браузеры. Банки и Telegram идут напрямую. Если сайты не открываются, в настройках телефона включите «Частный DNS»: dns.google. Звонки и часть сервисов, заблокированных по IP, могут не работать.</div>
 </section>
@@ -171,6 +172,7 @@ $('zauto').onclick=()=>A.zapretAuto();
 $('zupd').onclick=()=>A.zapretUpdate();
 $('zdns').onclick=()=>A.privateDns();
 $('zusage').onclick=()=>A.usageSettings();
+$('zdiag').onclick=()=>A.diagnose();
 $('zrel').onclick=()=>A.openRelease();
 setInterval(ztick,700);
 tick();setInterval(tick,1000);

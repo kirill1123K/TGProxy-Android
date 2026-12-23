@@ -17,6 +17,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -257,6 +258,62 @@ final class Zapret {
         } finally {
             pool.shutdownNow();
             for (Process p : running) p.destroy();
+            testing = false;
+        }
+    }
+
+    /** Same request without ByeDPI, to tell a DNS problem from an IP or DPI block. */
+    private static String direct(String host) {
+        String ip;
+        try {
+            ip = InetAddress.getByName(host).getHostAddress();
+        } catch (IOException e) {
+            return "DNS не находит адрес";
+        }
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(ip, 443), 4000);
+            s.setSoTimeout(4000);
+            try (SSLSocket tls = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                    .createSocket(s, host, 443, true)) {
+                tls.startHandshake();
+                return ip + " TLS ок";
+            } catch (IOException e) {
+                return ip + " TCP ок, TLS: " + e.getClass().getSimpleName();
+            }
+        } catch (IOException e) {
+            return ip + " TCP: " + e.getClass().getSimpleName();
+        }
+    }
+
+    /** One request at a time, so results do not disturb each other. Takes a few minutes. */
+    static synchronized String diagnose(Context c) {
+        testing = true;
+        String[] hosts = {"ya.ru", "www.instagram.com", "www.youtube.com",
+                "redirector.googlevideo.com", "discord.com"};
+        StringBuilder out = new StringBuilder("Диагностика, сеть " + networkKey(c) + "\n");
+        try {
+            for (String host : hosts) out.append("напрямую ").append(host).append(": ").append(direct(host)).append('\n');
+            List<String> all = strategies(c);
+            for (int i = 0; i < all.size(); i++) {
+                message = "Диагностика " + (i + 1) + "/" + all.size();
+                out.append("\n[").append(all.get(i)).append("]\n");
+                Process p = null;
+                try {
+                    p = launch(c, all.get(i), 10990);
+                    for (String host : hosts) {
+                        lastError = "";
+                        int bytes = probe(host, 10990);
+                        out.append(host).append(": ").append(bytes > 0 ? bytes + " Б" : "нет, " + lastError).append('\n');
+                    }
+                } catch (IOException e) {
+                    out.append(e.getMessage()).append('\n');
+                } finally {
+                    if (p != null) p.destroy();
+                }
+            }
+            message = "Отчёт скопирован, вставьте его в чат";
+            return out.toString();
+        } finally {
             testing = false;
         }
     }
