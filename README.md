@@ -35,3 +35,7 @@
   `keytool -genkeypair -keystore app.jks -alias app -keyalg RSA -validity 9999`
   и добавьте в Secrets репозитория `KEYSTORE_B64` (`base64 -w0 app.jks`) и `KEYSTORE_PASSWORD`.
   Сам файл ключа в репозиторий не загружайте.
+
+## 3.0
+Разработчик: Иванов Кирилл. Движок (`app/src/main/cpp/byedpi`, доработанный ByeDPI) и стратегии взяты из
+[LimeFlow](https://github.com/Ramixy/LimeFlow), GPL-3.0; поэтому проект распространяется на условиях GPL-3.0 (`LICENSE`).

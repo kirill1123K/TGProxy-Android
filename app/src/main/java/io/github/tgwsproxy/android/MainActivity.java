@@ -130,33 +130,22 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void diagnose() {
-            if (Zapret.testing) return;
-            new Thread(() -> {
-                String report = Zapret.diagnose(getApplicationContext());
-                runOnUiThread(() -> copy(report));
-            }).start();
-        }
-
-        @JavascriptInterface
         public void usageSettings() {
             runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
         }
 
         @JavascriptInterface
-        public void privateDns() {
-            runOnUiThread(() -> {
-                boolean done = Zapret.setPrivateDns(MainActivity.this);
-                if (!done) copy("dns.google");
-                Toast.makeText(MainActivity.this, done ? "DNS включён"
-                        : "Скопировано dns.google: вставьте в «Частный DNS»", Toast.LENGTH_LONG).show();
-                if (!done) startActivity(new Intent(Settings.ACTION_WIRELESS_SETTINGS));
-            });
+        public void contact(int which) {
+            String url = which == 0 ? "https://t.me/zazazampol" : "https://vk.ru/you_slava_merlov";
+            runOnUiThread(() -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
         }
 
         @JavascriptInterface
-        public void zapretUpdate() {
-            new Thread(() -> Zapret.update(getApplicationContext())).start();
+        public void copyCard() {
+            runOnUiThread(() -> {
+                copy("2200702043365571");
+                Toast.makeText(MainActivity.this, "Номер карты скопирован", Toast.LENGTH_SHORT).show();
+            });
         }
 
         @JavascriptInterface

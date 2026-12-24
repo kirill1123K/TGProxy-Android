@@ -101,7 +101,6 @@ public class ZapretService extends VpnService {
         Zapret.prefs(this).edit().putBoolean("on", true).apply();
         boolean retest = AUTO.equals(action);
         paused = false;
-        Zapret.setPrivateDns(this);
         work.execute(() -> connect(retest));
         if (callback == null) watch();
         return START_STICKY;
@@ -111,7 +110,7 @@ public class ZapretService extends VpnService {
         shutdown();
         if (paused) return;
         network = Zapret.networkKey(this);
-        String strategy = Zapret.prefs(this).getString("s:" + network, null);
+        Zapret.Strategy strategy = Zapret.saved(this);
         if (retest || strategy == null) strategy = Zapret.autoSelect(this);
         if (strategy == null) return; // retried on the next network change or health check
         try {

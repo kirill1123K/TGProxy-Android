@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
-import android.provider.Settings;
 import android.telephony.TelephonyManager;
 
 import org.json.JSONArray;
@@ -17,7 +16,6 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.InetAddress;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -27,15 +25,8 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorCompletionService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -48,11 +39,10 @@ import javax.net.ssl.SSLSocketFactory;
 final class Zapret {
     static final String REPO = "kirill1123K/TGProxy-Android";
     private static final String OWN = "https://raw.githubusercontent.com/" + REPO + "/main/app/src/main/assets/zapret/";
-    private static final String FLOWSEAL = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/lists/";
     private static final String[] TEST_HOSTS = {
-            "www.youtube.com", "redirector.googlevideo.com", "discord.com", "gateway.discord.gg", "www.instagram.com"};
-    // YouTube and Discord matter most when one strategy has to serve everything
-    private static final int[] WEIGHT = {4, 3, 3, 2, 1};
+            "www.youtube.com", "redirector.googlevideo.com", "discord.com", "gateway.discord.gg"};
+    private static final int[] WEIGHT = {4, 3, 3, 2};
+    private static final int BATCH = 8;
 
     static volatile String message = "";
     static volatile String newVersionUrl = "";
@@ -80,55 +70,82 @@ final class Zapret {
             byte[] b = new byte[8192];
             for (int n; (n = s.read(b)) > 0; ) {
                 out.write(b, 0, n);
-                if (out.size() > 1024 * 1024) throw new IOException("too large");
+                if (out.size() > 4 * 1024 * 1024) throw new IOException("too large");
             }
             return out.toString("UTF-8");
         }
     }
 
-    private static String text(Context c, String name) throws IOException {
-        File f = new File(c.getFilesDir(), "zapret-" + name);
-        return read(f.isFile() ? new FileInputStream(f) : c.getAssets().open("zapret/" + name));
-    }
+    static final class Strategy {
+        final String name;
+        final List<String> args = new ArrayList<>();
 
-    private static File hostsFile(Context c) {
-        return new File(c.getFilesDir(), "zapret-domains.txt");
-    }
-
-    static List<String> strategies(Context c) {
-        List<String> out = new ArrayList<>();
-        try {
-            JSONArray a = new JSONArray(text(c, "strategies.json"));
-            for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
-        } catch (IOException | JSONException e) {
-            message = "Ошибка списка стратегий: " + e.getMessage();
+        Strategy(JSONObject o) throws JSONException, IOException {
+            name = o.getString("name");
+            JSONArray a = o.getJSONArray("args");
+            for (int i = 0; i < a.length(); i++) {
+                String arg = a.getString(i);
+                // a downloaded strategy may not open files or change where ByeDPI listens
+                if (!arg.startsWith("-") || arg.matches("(?s)-[wDEyip].*") || arg.matches("(?s)-[Hlj][^:].*")
+                        || (arg.startsWith("--") && !arg.equals("--block-quic"))) {
+                    throw new IOException("bad strategy");
+                }
+                args.add(arg);
+            }
         }
+    }
+
+    private static List<Strategy> parse(String json) throws JSONException, IOException {
+        List<Strategy> out = new ArrayList<>();
+        JSONArray a = new JSONArray(json);
+        for (int i = 0; i < a.length(); i++) out.add(new Strategy(a.getJSONObject(i)));
         return out;
     }
 
-    /** Starts ByeDPI. Only listed domains are modified, everything else passes untouched. */
-    static Process launch(Context c, String strategy, int port) throws IOException {
-        File hosts = hostsFile(c);
-        if (!hosts.isFile()) {
-            Files.write(hosts.toPath(), text(c, "domains.txt").getBytes(StandardCharsets.UTF_8));
+    static List<Strategy> strategies(Context c) {
+        File f = new File(c.getFilesDir(), "zapret-v3.json");
+        try {
+            if (f.isFile()) return parse(read(new FileInputStream(f)));
+        } catch (IOException | JSONException e) {
+            f.delete();
         }
+        try {
+            return parse(read(c.getAssets().open("zapret/strategies.json")));
+        } catch (IOException | JSONException e) {
+            message = "Ошибка списка стратегий: " + e.getMessage();
+            return new ArrayList<>();
+        }
+    }
+
+    static Strategy saved(Context c) {
+        String name = prefs(c).getString("v3:" + networkKey(c), null);
+        for (Strategy s : strategies(c)) if (s.name.equals(name)) return s;
+        return null;
+    }
+
+    static Process launch(Context c, Strategy strategy, int port) throws IOException {
         List<String> cmd = new ArrayList<>(Arrays.asList(
                 c.getApplicationInfo().nativeLibraryDir + "/libciadpi.so",
-                "-i", "127.0.0.1", "-p", String.valueOf(port), "-H", hosts.getAbsolutePath()));
-        Collections.addAll(cmd, strategy.split(" "));
-        // next group: fake packets for UDP (QUIC, Discord voice); last group: no changes
-        Collections.addAll(cmd, "-An", "-Ku", "-a3", "-An");
+                "-i", "127.0.0.1", "-p", String.valueOf(port)));
+        cmd.addAll(strategy.args);
         Process p = new ProcessBuilder(cmd).redirectErrorStream(true)
                 .redirectOutput(new File(c.getCacheDir(), "ciadpi-" + port + ".log")).start();
         try {
-            Thread.sleep(50);
+            for (int i = 0; i < 40 && p.isAlive(); i++) {
+                try (Socket s = new Socket()) {
+                    s.connect(new InetSocketAddress("127.0.0.1", port), 100);
+                    break;
+                } catch (IOException notYet) {
+                    Thread.sleep(50);
+                }
+            }
         } catch (InterruptedException e) {
             p.destroy();
             throw new IOException("interrupted");
         }
         if (!p.isAlive()) {
             String log = read(new FileInputStream(new File(c.getCacheDir(), "ciadpi-" + port + ".log"))).trim();
-            throw new IOException("ByeDPI завершился (код " + p.exitValue() + "): "
+            throw new IOException("Движок завершился (код " + p.exitValue() + "): "
                     + log.substring(Math.max(0, log.length() - 300)));
         }
         return p;
@@ -196,62 +213,58 @@ final class Zapret {
         return probe("www.youtube.com", port) > 0 || probe("discord.com", port) > 0;
     }
 
-    /** All strategies are tested at the same time, the whole choice takes about 5 seconds. */
-    static synchronized String autoSelect(Context c) {
+    /**
+     * Tests strategies in groups of eight, in parallel. Stops at the first group where one of them
+     * opens everything, so a good network takes about 5 seconds.
+     */
+    static synchronized Strategy autoSelect(Context c) {
         testing = true;
-        message = "Подбираю режим, около 5 секунд…";
+        ExecutorService pool = Executors.newFixedThreadPool(BATCH * TEST_HOSTS.length);
         List<Process> running = new ArrayList<>();
-        ExecutorService pool = Executors.newCachedThreadPool();
         try {
-            List<String> all = strategies(c);
-            List<String> started = new ArrayList<>();
-            List<Callable<int[]>> jobs = new ArrayList<>();
+            List<Strategy> all = strategies(c);
+            Strategy best = null, fallback = null;
+            int bestScore = 0;
             String failure = "";
-            for (int i = 0; i < all.size(); i++) {
-                int port = 10900 + i;
-                try {
-                    running.add(launch(c, all.get(i), port));
-                } catch (IOException e) {
-                    failure = e.getMessage();
-                    continue;
+            for (int from = 0; from < all.size() && bestScore < 12; from += BATCH) {
+                message = "Подбираю режим: " + from + " из " + all.size();
+                List<Strategy> batch = all.subList(from, Math.min(from + BATCH, all.size()));
+                List<List<Future<Integer>>> results = new ArrayList<>();
+                for (int i = 0; i < batch.size(); i++) {
+                    int port = 10900 + i;
+                    List<Future<Integer>> row = new ArrayList<>();
+                    results.add(row);
+                    try {
+                        running.add(launch(c, batch.get(i), port));
+                    } catch (IOException e) {
+                        failure = e.getMessage();
+                        continue;
+                    }
+                    if (fallback == null) fallback = batch.get(i);
+                    for (String host : TEST_HOSTS) row.add(pool.submit(() -> probe(host, port)));
                 }
-                for (int h = 0; h < TEST_HOSTS.length; h++) {
-                    int strategy = started.size(), host = h;
-                    jobs.add(() -> new int[]{strategy, host, probe(TEST_HOSTS[host], port) > 0 ? 1 : 0});
+                for (int i = 0; i < batch.size(); i++) {
+                    int score = 0;
+                    for (int h = 0; h < results.get(i).size(); h++) {
+                        if (results.get(i).get(h).get() > 0) score += WEIGHT[h];
+                    }
+                    if (score > bestScore) {
+                        best = batch.get(i);
+                        bestScore = score;
+                    }
                 }
-                started.add(all.get(i));
+                for (Process p : running) p.destroy();
+                for (Process p : running) p.waitFor();
+                running.clear();
             }
-            if (started.isEmpty()) {
-                message = "Движок не запустился. " + failure;
-                return null;
+            if (best != null) {
+                prefs(c).edit().putString("v3:" + networkKey(c), best.name).apply();
+                message = "Режим " + best.name + (bestScore == 12 ? "" : ": открывается не всё\n" + lastError);
+                return best;
             }
-            int[] score = new int[started.size()], sites = new int[started.size()];
-            long[] time = new long[started.size()];
-            long begin = System.currentTimeMillis();
-            CompletionService<int[]> done = new ExecutorCompletionService<>(pool);
-            for (Callable<int[]> job : jobs) done.submit(job);
-            for (int i = 0; i < jobs.size(); i++) {
-                Future<int[]> f = done.poll(begin + 4500 - System.currentTimeMillis(), TimeUnit.MILLISECONDS);
-                if (f == null) break;
-                int[] r = f.get();
-                if (r[2] == 0) continue;
-                score[r[0]] += WEIGHT[r[1]];
-                sites[r[0]]++;
-                time[r[0]] += System.currentTimeMillis() - begin;
-            }
-            int best = 0;
-            for (int i = 1; i < score.length; i++) {
-                boolean faster = score[i] == score[best] && time[i] < time[best];
-                if (score[i] > score[best] || faster) best = i;
-            }
-            if (score[best] == 0) {
-                message = "Тестовые сайты не открылись, включён режим по умолчанию.\n" + lastError;
-                return started.get(0);
-            }
-            prefs(c).edit().putString("s:" + networkKey(c), started.get(best)).apply();
-            message = "Открылось " + sites[best] + " из " + TEST_HOSTS.length + ", режим " + started.get(best)
-                    + (sites[best] < TEST_HOSTS.length ? "\n" + lastError : "");
-            return started.get(best);
+            message = fallback == null ? "Движок не запустился. " + failure
+                    : "Ни один режим не открыл YouTube и Discord в этой сети\n" + lastError;
+            return fallback;
         } catch (InterruptedException | ExecutionException e) {
             message = "Проверка прервана";
             return null;
@@ -259,73 +272,6 @@ final class Zapret {
             pool.shutdownNow();
             for (Process p : running) p.destroy();
             testing = false;
-        }
-    }
-
-    /** Same request without ByeDPI, to tell a DNS problem from an IP or DPI block. */
-    private static String direct(String host) {
-        String ip;
-        try {
-            ip = InetAddress.getByName(host).getHostAddress();
-        } catch (IOException e) {
-            return "DNS не находит адрес";
-        }
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress(ip, 443), 4000);
-            s.setSoTimeout(4000);
-            try (SSLSocket tls = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
-                    .createSocket(s, host, 443, true)) {
-                tls.startHandshake();
-                return ip + " TLS ок";
-            } catch (IOException e) {
-                return ip + " TCP ок, TLS: " + e.getClass().getSimpleName();
-            }
-        } catch (IOException e) {
-            return ip + " TCP: " + e.getClass().getSimpleName();
-        }
-    }
-
-    /** One request at a time, so results do not disturb each other. Takes a few minutes. */
-    static synchronized String diagnose(Context c) {
-        testing = true;
-        String[] hosts = {"ya.ru", "www.instagram.com", "www.youtube.com",
-                "redirector.googlevideo.com", "discord.com"};
-        StringBuilder out = new StringBuilder("Диагностика, сеть " + networkKey(c) + "\n");
-        try {
-            for (String host : hosts) out.append("напрямую ").append(host).append(": ").append(direct(host)).append('\n');
-            List<String> all = strategies(c);
-            for (int i = 0; i < all.size(); i++) {
-                message = "Диагностика " + (i + 1) + "/" + all.size();
-                out.append("\n[").append(all.get(i)).append("]\n");
-                Process p = null;
-                try {
-                    p = launch(c, all.get(i), 10990);
-                    for (String host : hosts) {
-                        lastError = "";
-                        int bytes = probe(host, 10990);
-                        out.append(host).append(": ").append(bytes > 0 ? bytes + " Б" : "нет, " + lastError).append('\n');
-                    }
-                } catch (IOException e) {
-                    out.append(e.getMessage()).append('\n');
-                } finally {
-                    if (p != null) p.destroy();
-                }
-            }
-            message = "Отчёт скопирован, вставьте его в чат";
-            return out.toString();
-        } finally {
-            testing = false;
-        }
-    }
-
-    /** Needs WRITE_SECURE_SETTINGS, which Android grants only through adb. */
-    static boolean setPrivateDns(Context c) {
-        try {
-            Settings.Global.putString(c.getContentResolver(), "private_dns_specifier", "dns.google");
-            Settings.Global.putString(c.getContentResolver(), "private_dns_mode", "hostname");
-            return true;
-        } catch (SecurityException e) {
-            return false;
         }
     }
 
@@ -342,45 +288,18 @@ final class Zapret {
         }
     }
 
-    private static void domains(Set<String> into, String text) {
-        for (String line : text.split("\\s+")) {
-            String d = line.replace("^", "").toLowerCase();
-            if (d.matches("[a-z0-9.-]+\\.[a-z0-9-]{2,}")) into.add(d);
-        }
-    }
-
-    private static void replace(Context c, String name, String data) throws IOException {
-        File tmp = new File(c.getFilesDir(), name + ".tmp");
-        Files.write(tmp.toPath(), data.getBytes(StandardCharsets.UTF_8));
-        Files.move(tmp.toPath(), new File(c.getFilesDir(), name).toPath(), StandardCopyOption.REPLACE_EXISTING);
-    }
-
-    /** Domains: bundled + own repo + Flowseal. Strategies: own repo. App: GitHub releases. */
+    /** Strategies from the own repository and new app versions from GitHub releases. */
     static synchronized void update(Context c) {
-        StringBuilder errors = new StringBuilder();
-        Set<String> all = new LinkedHashSet<>();
         try {
-            domains(all, read(c.getAssets().open("zapret/domains.txt")));
-        } catch (IOException e) {
-            errors.append("assets ");
-        }
-        for (String url : new String[]{OWN + "domains.txt", FLOWSEAL + "list-general.txt", FLOWSEAL + "list-google.txt"}) {
-            try {
-                domains(all, get(url));
-            } catch (IOException e) {
-                errors.append("список ");
+            String json = get(OWN + "strategies.json");
+            if (!parse(json).isEmpty()) {
+                File tmp = new File(c.getFilesDir(), "zapret-v3.tmp");
+                Files.write(tmp.toPath(), json.getBytes(StandardCharsets.UTF_8));
+                Files.move(tmp.toPath(), new File(c.getFilesDir(), "zapret-v3.json").toPath(),
+                        StandardCopyOption.REPLACE_EXISTING);
             }
-        }
-        try {
-            replace(c, "zapret-domains.txt", String.join("\n", all) + "\n");
-            JSONArray a = new JSONArray(get(OWN + "strategies.json"));
-            for (int i = 0; i < a.length(); i++) {
-                // no slashes: a downloaded strategy cannot point at files
-                if (!a.getString(i).matches("-[A-Za-z0-9+:=,. -]{1,150}")) throw new IOException("bad strategy");
-            }
-            if (a.length() > 0) replace(c, "zapret-strategies.json", a.toString());
-        } catch (IOException | JSONException e) {
-            errors.append("стратегии ");
+        } catch (IOException | JSONException ignored) {
+            // the bundled strategies stay
         }
         try {
             JSONObject r = new JSONObject(get("https://api.github.com/repos/" + REPO + "/releases/latest"));
@@ -388,11 +307,9 @@ final class Zapret {
             String mine = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
             newVersionUrl = tag.matches("v\\d+(\\.\\d+)*") && newer(tag.substring(1), mine)
                     ? r.optString("html_url") : "";
-        } catch (Exception e) {
-            errors.append("релиз ");
+        } catch (Exception ignored) {
+            // no network or no release yet
         }
-        message = errors.length() == 0 ? "Списки обновлены: " + all.size() + " доменов"
-                : "Не всё обновилось: " + errors;
     }
 
     private static boolean newer(String a, String b) {

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>TG WS Proxy</title>
+<title>Zapret</title>
 <style>
 :root{--bg:#0a0f1c;--card:#131a2b;--line:#222b42;--text:#eef2ff;--mute:#8591ad;--on:#35e0a1;--blue:#4c8dff;--warn:#ffb454;--bad:#ff6b7a}
 @media(prefers-color-scheme:light){:root{--bg:#f2f4fa;--card:#fff;--line:#e3e7f2;--text:#111830;--mute:#66718c;--on:#0bb478;--blue:#2f6fe8;--warn:#b86e00;--bad:#d63a4c}}
@@ -51,7 +51,7 @@ nav button.cur{color:var(--text);background:var(--bg)}
 .toast.show{opacity:1}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
-<header><h1>TG WS Proxy</h1><span class="chip" id="chip">Выключен</span></header>
+<header><h1>Zapret</h1><span class="chip" id="chip">Выключен</span></header>
 
 <section id="home" class="cur">
   <div class="hero">
@@ -83,15 +83,16 @@ nav button.cur{color:var(--text);background:var(--bg)}
   <div style="margin-top:11px">
     <button class="btn" id="zpower">Включить</button>
     <button class="btn ghost" id="zauto">Подобрать режим заново</button>
-    <button class="btn ghost" id="zupd">Обновить списки</button>
-    <button class="btn ghost" id="zdns">Включить частный DNS</button>
     <button class="btn ghost" id="zusage">Разрешить паузу для российских приложений</button>
-    <button class="btn ghost" id="zdiag">Диагностика</button>
     <button class="btn" id="zrel" hidden>Скачать новую версию</button></div>
-  <div class="card label">Через обход идут только YouTube, Instagram, Discord, мессенджеры и браузеры. Банки и Telegram идут напрямую. Если сайты не открываются, в настройках телефона включите «Частный DNS»: dns.google. Звонки и часть сервисов, заблокированных по IP, могут не работать.</div>
+  <div class="card label">Через обход идут YouTube, Instagram, Discord, мессенджеры и браузеры. Банки и Telegram идут напрямую. Работа сайтов зависит от провайдера.</div>
 </section>
 
 <section id="settings">
+  <div class="card label">Разработчик: <b>Иванов Кирилл</b><br>Движок и стратегии: LimeFlow (GPL-3.0), ByeDPI, Flowseal
+    <button class="btn ghost" onclick="A.contact(0)">Telegram: @zazazampol</button>
+    <button class="btn ghost" onclick="A.contact(1)">ВКонтакте</button>
+    <button class="btn ghost" onclick="A.copyCard()">Донат на карту: 2200 7020 4336 5571</button></div>
   <h2>Подключение</h2><div class="card">
     <label class="f">Порт<input type="number" id="port" min="1024" max="65535"></label>
     <label class="f">Secret (32 hex-символа)<input type="text" id="secret" maxlength="32" autocapitalize="off" spellcheck="false"></label>
@@ -169,10 +170,7 @@ function ztick(){
 }
 $('zpower').onclick=()=>A.zapretToggle();
 $('zauto').onclick=()=>A.zapretAuto();
-$('zupd').onclick=()=>A.zapretUpdate();
-$('zdns').onclick=()=>A.privateDns();
 $('zusage').onclick=()=>A.usageSettings();
-$('zdiag').onclick=()=>A.diagnose();
 $('zrel').onclick=()=>A.openRelease();
 setInterval(ztick,700);
 tick();setInterval(tick,1000);
